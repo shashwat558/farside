@@ -41,8 +41,9 @@ pub struct SourceRef {
 pub struct CardOption {
     /// Stable id of this option within its card.
     pub id: Uuid,
-    /// Short label shown on the card, e.g. "Accept" or "Reply: sounds good".
-    pub label: String,
+    /// Short label shown on the card, e.g. "Accept" or "Reply: sounds good". May quote
+    /// draft text, so it is redacted.
+    pub label: Redacted<String>,
     /// The draft that would be sent if chosen (reply text, comment body). User content.
     pub body: Redacted<String>,
 }
@@ -85,7 +86,7 @@ mod tests {
             title: Redacted::new("Re: lunch".into()),
             options: vec![CardOption {
                 id: Uuid::new_v4(),
-                label: "Say yes".into(),
+                label: Redacted::new("Say yes".into()),
                 body: Redacted::new("Friday works, see you at noon.".into()),
             }],
             sources: vec![sample_source()],
@@ -140,6 +141,7 @@ mod tests {
         let printed = format!("{:?}", sample_card());
         assert!(!printed.contains("lunch"));
         assert!(!printed.contains("noon"));
+        assert!(!printed.contains("Say yes"));
         assert!(printed.contains("[redacted]"));
     }
 }

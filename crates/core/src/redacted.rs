@@ -5,6 +5,8 @@
 //! makes `{:?}` and `{}` print `[redacted]`, so an accidental `tracing::debug!("{card:?}")`
 //! leaks nothing. Code that really needs the value calls [`Redacted::expose`], which makes
 //! each use easy to find in review.
+//!
+//! Serializing writes the real value, so serialize only for storage and IPC, never for logs.
 
 use std::fmt;
 
@@ -17,6 +19,9 @@ const REDACTED: &str = "[redacted]";
 ///
 /// Serde sees straight through the wrapper (`#[serde(transparent)]`), so a
 /// `Redacted<String>` is stored and sent as a plain JSON string. Only formatting is hidden.
+///
+/// Serializing writes the real value: never serialize a `Redacted` into logs, error messages
+/// or telemetry. Serialization is only for storage and IPC.
 #[derive(Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Redacted<T>(T);

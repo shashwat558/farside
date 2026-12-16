@@ -16,8 +16,8 @@ pub struct Session {
     /// When the session began (UTC, RFC 3339 on the wire).
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
-    /// When the session ended, or `None` while it is still running.
-    #[serde(with = "time::serde::rfc3339::option")]
+    /// When the session ended, or `None` while it is still running. A missing key means `None`.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub ended_at: Option<OffsetDateTime>,
 }
 
@@ -74,6 +74,16 @@ mod tests {
         let printed = format!("{snapshot:?}");
         assert!(!printed.contains("hunter2"));
         assert!(!printed.contains("Bank"));
+    }
+
+    #[test]
+    fn missing_ended_at_is_none() {
+        let json = format!(
+            r#"{{"id":"{}","app":"x","started_at":"2026-01-01T00:00:00Z"}}"#,
+            Uuid::nil()
+        );
+        let session: Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(session.ended_at, None);
     }
 
     #[test]
