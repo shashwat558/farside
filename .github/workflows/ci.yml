@@ -1,0 +1,103 @@
+# CI: format, lint, test and build the whole workspace on Linux, macOS and Windows.
+#
+# Runs for every pull request and for pushes to main and the staging/** branches.
+# No secrets are needed: every step only reads the repository and public registries.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "staging/**"
+
+# Least privilege: the jobs only need to read the code.
+permissions:
+  contents: read
+
+# A newer push to the same branch/PR makes the older run obsolete, so cancel it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental compilation only bloats the cache on CI; full builds are cached instead.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Keep the other OSes running when one fails, so a Windows-only break
+      # does not hide a Linux-only one.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      # Tauri on Linux links against WebKitGTK, the tray (appindicator), librsvg for icons,
+      # libxdo (global shortcuts) and libdbus (keyring's Secret Service backend).
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            pkg-config \
+            build-essential
+
+      # rust-toolchain.toml pins the channel to stable; install it explicitly with the
+      # components the lint steps need.
+      - name: Install Rust (stable + clippy + rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      # Caches ~/.cargo/registry, ~/.cargo/git and ./target, keyed by OS, toolchain and Cargo.lock.
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      # pnpm version comes from "packageManager" in the root package.json.
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      # Node 22, with the pnpm store cached (keyed by pnpm-lock.yaml).
+      - name: Install Node 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      # -D warnings turns every clippy warning into an error, so any warning fails the job.
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: pnpm lint
+        run: pnpm lint
+
+      - name: pnpm test
+        run: pnpm test
+
+      # Debug build of the desktop app without installers: proves the frontend build
+      # (beforeBuildCommand) and the Tauri shell compile together on each OS.
+      - name: Tauri debug build
+        run: pnpm tauri build --debug --no-bundle
