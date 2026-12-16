@@ -1,4 +1,5 @@
-import type { Theme } from "./ipc";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { type Theme, ipc } from "./ipc";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -26,4 +27,12 @@ export function applyTheme(theme: Theme): void {
     listening = true;
   }
   render();
+}
+
+/**
+ * Keep this window in step with the saved theme: apply the theme sent by `save_settings`
+ * whenever settings are saved (in any window). Resolves to a function that stops listening.
+ */
+export function followSavedTheme(): Promise<UnlistenFn> {
+  return ipc.onThemeChanged(applyTheme);
 }

@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ipc } from "./lib/ipc";
-import { applyTheme } from "./lib/theme";
+import { applyTheme, followSavedTheme } from "./lib/theme";
 import "./index.css";
 
 // Follow the OS theme until the saved Appearance setting has loaded.
@@ -14,6 +14,10 @@ ipc
   .catch(() => {
     // Keep the system theme; the settings window shows load errors.
   });
+// Switch theme live when it is saved in the settings window.
+followSavedTheme().catch(() => {
+  // Without the listener the window picks up the new theme on its next start.
+});
 
 const root = document.getElementById("root");
 if (!root) {

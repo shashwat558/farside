@@ -1,12 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
+import { type Event, listen } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IpcError, ipc } from "./ipc";
+import { IpcError, THEME_CHANGED_EVENT, type Theme, ipc } from "./ipc";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const mockedInvoke = vi.mocked(invoke);
+const mockedListen = vi.mocked(listen);
 
 afterEach(() => {
   mockedInvoke.mockReset();
+  mockedListen.mockReset();
 });
 
 describe("ipc", () => {
@@ -36,5 +40,28 @@ describe("ipc", () => {
     mockedInvoke.mockRejectedValueOnce(42);
 
     await expect(ipc.appVersion()).rejects.toThrow("command failed");
+  });
+});
+
+describe("ipc.onThemeChanged", () => {
+  it("passes valid theme payloads to the handler and ignores anything else", async () => {
+    let deliver: ((event: Event<unknown>) => void) | undefined;
+    const unlisten = vi.fn();
+    mockedListen.mockImplementationOnce((_name, handler) => {
+      deliver = handler as (event: Event<unknown>) => void;
+      return Promise.resolve(unlisten);
+    });
+    const seen: Theme[] = [];
+
+    const stop = await ipc.onThemeChanged((theme) => seen.push(theme));
+    expect(mockedListen).toHaveBeenCalledWith(THEME_CHANGED_EVENT, expect.any(Function));
+
+    deliver?.({ event: THEME_CHANGED_EVENT, id: 1, payload: "dark" });
+    deliver?.({ event: THEME_CHANGED_EVENT, id: 2, payload: "purple" });
+    deliver?.({ event: THEME_CHANGED_EVENT, id: 3, payload: { theme: "light" } });
+    expect(seen).toEqual(["dark"]);
+
+    stop();
+    expect(unlisten).toHaveBeenCalledOnce();
   });
 });

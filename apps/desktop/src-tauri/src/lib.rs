@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use commands::Secrets;
 use prism_store::secrets::KeyringSecretStore;
+use settings::ConnectionTests;
 use state::AppState;
 
 /// Return the app version from the package metadata. The example typed IPC command.
@@ -46,6 +47,9 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .manage(AppState::default())
         .manage(Secrets(Arc::new(KeyringSecretStore::new())))
+        .manage(ConnectionTests::default())
+        // Closing a window hides it so the tray can reopen it; see `windows::close_action`.
+        .on_window_event(windows::on_window_event)
         .setup(|app| {
             tray::create(app.handle())?;
             Ok(())

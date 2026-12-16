@@ -10,7 +10,7 @@
 //! - Errors are built from fixed strings. They never contain the key or the test reply text.
 //! - The test reply is streamed to the UI only. It is never logged.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -51,7 +51,11 @@ pub enum Theme {
 }
 
 /// The non-secret settings, persisted with the Tauri store plugin. Holds no API keys.
+///
+/// `#[serde(default)]` fills a field missing from the stored JSON (an older file, or a field
+/// added in a later version) with its default, so the user's other values are kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// Provider and model for the `fast` and `smart` tiers.
     pub llm: TierConfig,
@@ -189,6 +193,34 @@ pub fn build_provider(
     provider.map_err(|err| user_facing(kind, &err))
 }
 
+/// Tracks running connection tests so they can all be stopped at once, for example when the
+/// settings window is hidden or closed and nobody would see the result any more.
+///
+/// Each test gets a child of one parent [`CancellationToken`]. [`Self::cancel_all`] cancels the
+/// parent (which cancels every child) and swaps in a fresh parent for later tests.
+#[derive(Debug, Default)]
+pub struct ConnectionTests {
+    parent: Mutex<CancellationToken>,
+}
+
+impl ConnectionTests {
+    /// A token for a new test. It is cancelled by the next [`Self::cancel_all`].
+    pub fn start(&self) -> CancellationToken {
+        // A poisoned lock only means another thread panicked mid-swap; the token is still usable.
+        self.parent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .child_token()
+    }
+
+    /// Cancels every test started so far. Tests started afterwards are not affected.
+    pub fn cancel_all(&self) {
+        let mut parent = self.parent.lock().unwrap_or_else(PoisonError::into_inner);
+        parent.cancel();
+        *parent = CancellationToken::new();
+    }
+}
+
 /// Result of a successful connection test. Counts only, no reply text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TestOutcome {
@@ -199,19 +231,20 @@ pub struct TestOutcome {
 /// `on_delta` (at most [`TEST_REPLY_MAX_CHARS`] characters in total).
 ///
 /// Succeeds once the stream finishes without error and produced some text. Fails with a
-/// user-facing [`SettingsError`] on any [`LlmError`], or after `timeout`.
+/// user-facing [`SettingsError`] on any [`LlmError`], after `timeout`, or as soon as `cancel`
+/// is cancelled (see [`ConnectionTests`]).
 pub async fn test_connection(
     kind: ProviderKind,
     provider: &dyn Provider,
     model: &str,
     timeout: Duration,
+    cancel: CancellationToken,
     mut on_delta: impl FnMut(&str),
 ) -> Result<TestOutcome, SettingsError> {
     validate_model(&ModelChoice::new(kind, model))?;
     let started = Instant::now();
     let request =
         CompletionRequest::new(vec![Message::user(TEST_PROMPT)]).with_max_tokens(TEST_MAX_TOKENS);
-    let cancel = CancellationToken::new();
     let mut stream = provider.stream(model, request, cancel.clone());
 
     let mut forwarded = 0usize;
@@ -232,10 +265,21 @@ pub async fn test_connection(
         Ok::<(), SettingsError>(())
     };
 
-    let result = tokio::time::timeout(timeout, run).await;
-    // Stop the request in every case (finished, failed or timed out).
+    // `None` means `cancel` fired first. The provider also sees the token and stops its request.
+    let result = cancel
+        .run_until_cancelled(tokio::time::timeout(timeout, run))
+        .await;
+    // Stop the request in every case (finished, failed, timed out or cancelled).
     cancel.cancel();
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let Some(result) = result else {
+        tracing::info!(
+            provider = kind.as_str(),
+            elapsed_ms,
+            "connection test cancelled"
+        );
+        return Err(user_facing(kind, &LlmError::Cancelled));
+    };
     match result {
         Err(_) => {
             tracing::info!(
@@ -403,8 +447,15 @@ mod tests {
         timeout: Duration,
     ) -> (Result<TestOutcome, SettingsError>, String) {
         let mut reply = String::new();
-        let result =
-            test_connection(kind, provider, "test-model", timeout, |d| reply.push_str(d)).await;
+        let result = test_connection(
+            kind,
+            provider,
+            "test-model",
+            timeout,
+            CancellationToken::new(),
+            |d| reply.push_str(d),
+        )
+        .await;
         (result, reply)
     }
 
@@ -499,6 +550,7 @@ mod tests {
             provider.as_ref(),
             "claude-haiku-5-5",
             TEST_TIMEOUT,
+            CancellationToken::new(),
             |_| {},
         )
         .await;
@@ -522,8 +574,15 @@ mod tests {
         let (result, _) = run(ProviderKind::Ollama, &provider, TEST_TIMEOUT).await;
         assert_eq!(result.unwrap_err().kind, ErrorKind::Provider);
 
-        let result =
-            test_connection(ProviderKind::Ollama, &provider, " ", TEST_TIMEOUT, |_| {}).await;
+        let result = test_connection(
+            ProviderKind::Ollama,
+            &provider,
+            " ",
+            TEST_TIMEOUT,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await;
         assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidInput);
     }
 
@@ -542,6 +601,67 @@ mod tests {
         assert_eq!(Settings::from_stored(None), Settings::default());
         let garbage = serde_json::json!({ "llm": "nope" });
         assert_eq!(Settings::from_stored(Some(garbage)), Settings::default());
+    }
+
+    #[test]
+    fn stored_settings_missing_a_field_keep_the_other_values() {
+        // Failure case: before `#[serde(default)]`, a file without `theme` reset everything.
+        let llm = TierConfig {
+            fast: ModelChoice::new(ProviderKind::Ollama, "llama3.2"),
+            smart: ModelChoice::new(ProviderKind::OpenRouter, "anthropic/claude-sonnet-5-5"),
+        };
+        let without_theme = serde_json::json!({ "llm": serde_json::to_value(&llm).unwrap() });
+        let settings = Settings::from_stored(Some(without_theme));
+        assert_eq!(settings.llm, llm);
+        assert_eq!(settings.theme, Theme::System);
+
+        let without_llm = serde_json::json!({ "theme": "dark" });
+        let settings = Settings::from_stored(Some(without_llm));
+        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.llm, TierConfig::default());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_all_stops_a_running_test_before_the_timeout() {
+        let tests = Arc::new(ConnectionTests::default());
+        let provider = MockProvider::new(Script::Hang);
+        let cancel = tests.start();
+
+        let canceller = {
+            let tests = tests.clone();
+            async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                tests.cancel_all();
+            }
+        };
+        let started = tokio::time::Instant::now();
+        let (result, ()) = tokio::join!(
+            test_connection(
+                ProviderKind::Anthropic,
+                &provider,
+                "test-model",
+                TEST_TIMEOUT,
+                cancel,
+                |_| {},
+            ),
+            canceller
+        );
+
+        let err = result.unwrap_err();
+        assert_eq!(err.message, "The test was cancelled.");
+        // Stopped when the window went away, not after the 20 s timeout.
+        assert!(started.elapsed() < TEST_TIMEOUT);
+    }
+
+    #[test]
+    fn cancel_all_only_affects_tests_already_started() {
+        let tests = ConnectionTests::default();
+        let before = tests.start();
+        tests.cancel_all();
+        let after = tests.start();
+
+        assert!(before.is_cancelled());
+        assert!(!after.is_cancelled());
     }
 
     #[test]
