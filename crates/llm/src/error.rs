@@ -9,6 +9,12 @@ pub enum LlmError {
     /// The HTTP client could not be built (TLS setup failed).
     #[error("{provider}: could not build the HTTP client")]
     ClientSetup { provider: &'static str },
+    /// A configured base URL was rejected (not a URL, or plain `http` to a remote host).
+    #[error("{provider}: invalid base URL ({reason})")]
+    InvalidBaseUrl {
+        provider: &'static str,
+        reason: &'static str,
+    },
     /// No API key is stored in the keychain under this name.
     #[error("{provider}: no API key stored under `{key}`")]
     MissingApiKey { provider: &'static str, key: String },

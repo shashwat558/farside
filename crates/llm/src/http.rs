@@ -18,8 +18,43 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) fn client(provider: &'static str) -> Result<reqwest::Client, LlmError> {
     reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
+        // Never follow redirects. reqwest's default policy follows cross-host redirects,
+        // keeps custom headers such as `x-api-key`, and re-sends the POST body on 307/308,
+        // so a redirect could hand the API key and the prompt to another host. A 3xx is
+        // returned as `LlmError::Http` by `send` instead.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| LlmError::ClientSetup { provider })
+}
+
+/// Checks a base URL that API keys and prompts will be sent to.
+///
+/// `https` is always allowed. Plain `http` is allowed only for a loopback host (`localhost`,
+/// `127.0.0.0/8`, `::1`), where traffic never leaves the machine (a local proxy, or a mock
+/// server in tests). Returns the URL unchanged on success.
+pub(crate) fn validate_base_url(
+    provider: &'static str,
+    base_url: &str,
+) -> Result<String, LlmError> {
+    let invalid = |reason| LlmError::InvalidBaseUrl { provider, reason };
+    let url = reqwest::Url::parse(base_url).map_err(|_| invalid("not a valid URL"))?;
+    match url.scheme() {
+        "https" => Ok(base_url.to_owned()),
+        "http" => {
+            let loopback = match url.host() {
+                Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            };
+            if loopback {
+                Ok(base_url.to_owned())
+            } else {
+                Err(invalid("plain http is only allowed for localhost"))
+            }
+        }
+        _ => Err(invalid("scheme must be https")),
+    }
 }
 
 /// Reads an API key from the keychain. Errors name the key, never its value.
@@ -94,4 +129,58 @@ pub(crate) fn network_error(provider: &'static str, err: &reqwest::Error) -> Llm
         "request failed"
     };
     LlmError::Network { provider, reason }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(url: &str) -> Result<String, LlmError> {
+        validate_base_url("test", url)
+    }
+
+    #[test]
+    fn https_is_allowed_anywhere() {
+        assert!(check("https://api.anthropic.com").is_ok());
+        assert!(check("https://openrouter.ai/api/v1").is_ok());
+    }
+
+    #[test]
+    fn plain_http_is_allowed_only_for_loopback() {
+        assert!(check("http://localhost:8080").is_ok());
+        assert!(check("http://LOCALHOST").is_ok());
+        assert!(check("http://127.0.0.1:1234").is_ok());
+        assert!(check("http://127.1.2.3").is_ok());
+        assert!(check("http://[::1]:9000/v1").is_ok());
+
+        for remote in [
+            "http://api.anthropic.com",
+            "http://192.168.1.10:8080",
+            "http://localhost.evil.example",
+            "http://[2001:db8::1]",
+        ] {
+            assert!(
+                matches!(
+                    check(remote),
+                    Err(LlmError::InvalidBaseUrl {
+                        provider: "test",
+                        ..
+                    })
+                ),
+                "{remote} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn other_schemes_and_garbage_are_rejected() {
+        assert!(matches!(
+            check("ftp://localhost"),
+            Err(LlmError::InvalidBaseUrl { .. })
+        ));
+        assert!(matches!(
+            check("not a url"),
+            Err(LlmError::InvalidBaseUrl { .. })
+        ));
+    }
 }

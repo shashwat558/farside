@@ -196,3 +196,41 @@ async fn cancel_aborts_a_pending_request() {
 
     assert_cancel_aborts_pending_request(&provider(&server), MODEL).await;
 }
+
+#[tokio::test]
+async fn default_provider_sends_exactly_privacy_scrub_output() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(serde_json::json!({
+            "messages": [{
+                "role": "user",
+                "content": prism_privacy::scrub(TEXT_FOR_DEFAULT_SCRUB),
+            }],
+        })))
+        .respond_with(ndjson(ndjson_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let request =
+        prism_llm::CompletionRequest::new(vec![prism_llm::Message::user(TEXT_FOR_DEFAULT_SCRUB)]);
+    let stream = provider(&server).stream(MODEL, request, CancellationToken::new());
+    assert_eq!(collect_stream(stream).await.unwrap(), "Hello!");
+}
+
+#[tokio::test]
+async fn redirect_is_not_followed_so_prompt_stays_put() {
+    let base = MockServer::start().await;
+    let target = MockServer::start().await;
+    mount_redirect(&base, &target).await;
+
+    assert_redirect_not_followed(&provider(&base), MODEL, &target).await;
+}
+
+#[tokio::test]
+async fn dropping_the_stream_closes_the_connection() {
+    let (url, closed) = spawn_trickle_server("application/x-ndjson", line("Hel")).await;
+    let provider = OllamaProvider::new().unwrap().with_base_url(url);
+
+    assert_drop_closes_connection(&provider, MODEL, closed).await;
+}

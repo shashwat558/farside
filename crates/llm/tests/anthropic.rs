@@ -45,6 +45,7 @@ async fn provider(server: &MockServer) -> AnthropicProvider {
     AnthropicProvider::new(secrets_with(ANTHROPIC_API_KEY_SECRET))
         .unwrap()
         .with_base_url(server.uri())
+        .unwrap()
 }
 
 #[tokio::test]
@@ -203,7 +204,8 @@ async fn missing_api_key_fails_before_any_request() {
 
     let provider = AnthropicProvider::new(empty_secrets())
         .unwrap()
-        .with_base_url(server.uri());
+        .with_base_url(server.uri())
+        .unwrap();
     let err = collect(&provider, MODEL).await.unwrap_err();
 
     assert!(
@@ -231,4 +233,62 @@ async fn cancel_aborts_a_pending_request() {
         .await;
 
     assert_cancel_aborts_pending_request(&provider(&server).await, MODEL).await;
+}
+
+#[tokio::test]
+async fn default_provider_sends_exactly_privacy_scrub_output() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(serde_json::json!({
+            "messages": [{
+                "role": "user",
+                "content": prism_privacy::scrub(TEXT_FOR_DEFAULT_SCRUB),
+            }],
+        })))
+        .respond_with(sse(sse_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let request =
+        prism_llm::CompletionRequest::new(vec![prism_llm::Message::user(TEXT_FOR_DEFAULT_SCRUB)]);
+    let stream = provider(&server)
+        .await
+        .stream(MODEL, request, CancellationToken::new());
+    assert_eq!(collect_stream(stream).await.unwrap(), "Hello!");
+}
+
+#[tokio::test]
+async fn redirect_is_not_followed_so_key_and_prompt_stay_put() {
+    let base = MockServer::start().await;
+    let target = MockServer::start().await;
+    mount_redirect(&base, &target).await;
+
+    assert_redirect_not_followed(&provider(&base).await, MODEL, &target).await;
+}
+
+#[tokio::test]
+async fn plain_http_base_url_to_remote_host_is_rejected() {
+    let result = AnthropicProvider::new(secrets_with(ANTHROPIC_API_KEY_SECRET))
+        .unwrap()
+        .with_base_url("http://api.anthropic.com");
+    assert!(matches!(
+        result,
+        Err(LlmError::InvalidBaseUrl {
+            provider: "anthropic",
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn dropping_the_stream_closes_the_connection() {
+    let first = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n";
+    let (url, closed) = spawn_trickle_server("text/event-stream", first.to_owned()).await;
+    let provider = AnthropicProvider::new(secrets_with(ANTHROPIC_API_KEY_SECRET))
+        .unwrap()
+        .with_base_url(url)
+        .unwrap();
+
+    assert_drop_closes_connection(&provider, MODEL, closed).await;
 }

@@ -1,43 +1,52 @@
 //! The scrub step every provider runs before building a request body (hard rule 5).
 //!
 //! Providers never serialize a [`CompletionRequest`] directly. They first turn it into a
-//! [`ScrubbedRequest`], which can only be built by running every piece of text through a
-//! [`Scrubber`]. The default scrubber is [`prism_privacy::scrub`].
+//! [`ScrubbedRequest`], which can only be built by running every piece of text through
+//! [`prism_privacy::scrub`]. That step is always on: callers cannot remove or replace it.
+//! A [`Scrubber`] can only add an extra step after it.
 
 use std::fmt;
 use std::sync::Arc;
 
 use crate::provider::{CompletionRequest, Role};
 
-/// A function that removes secrets from outgoing text.
+/// An extra scrub step that runs after [`prism_privacy::scrub`].
+type ExtraStep = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// The scrub pipeline for outgoing text: [`prism_privacy::scrub`] first, always, then an
+/// optional extra step.
 ///
-/// Providers default to [`prism_privacy::scrub`]. Tests swap in their own (through each
-/// provider's `with_scrubber`) to check that scrubbed text is what reaches the wire.
-#[derive(Clone)]
-pub struct Scrubber(Arc<dyn Fn(&str) -> String + Send + Sync>);
-
-impl Scrubber {
-    /// Wraps a custom scrub function.
-    pub fn new(f: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
-        Self(Arc::new(f))
-    }
-
-    /// Runs the scrubber over `text`.
-    pub fn scrub(&self, text: &str) -> String {
-        (self.0)(text)
-    }
+/// The default has no extra step. Tests add one (through each provider's `with_scrubber`)
+/// to check that scrubbed text is what reaches the wire. An extra step can only remove more,
+/// never skip the privacy scrub.
+#[derive(Clone, Default)]
+pub struct Scrubber {
+    extra: Option<ExtraStep>,
 }
 
-impl Default for Scrubber {
-    /// The real scrubber from `prism-privacy`.
-    fn default() -> Self {
-        Self::new(prism_privacy::scrub)
+impl Scrubber {
+    /// A scrubber that runs `extra` after [`prism_privacy::scrub`].
+    pub fn with_extra(extra: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        Self {
+            extra: Some(Arc::new(extra)),
+        }
+    }
+
+    /// Runs [`prism_privacy::scrub`], then the extra step if there is one.
+    pub fn scrub(&self, text: &str) -> String {
+        let scrubbed = prism_privacy::scrub(text);
+        match &self.extra {
+            Some(extra) => extra(&scrubbed),
+            None => scrubbed,
+        }
     }
 }
 
 impl fmt::Debug for Scrubber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Scrubber")
+        f.debug_struct("Scrubber")
+            .field("extra", &self.extra.is_some())
+            .finish()
     }
 }
 
@@ -75,13 +84,24 @@ mod tests {
     }
 
     #[test]
+    fn extra_step_runs_on_privacy_scrub_output() {
+        // The extra step sees what prism_privacy::scrub returned, so it cannot undo it.
+        let text = "token sk-abc";
+        let scrubber = Scrubber::with_extra(|t| format!("<{t}>"));
+        assert_eq!(
+            scrubber.scrub(text),
+            format!("<{}>", prism_privacy::scrub(text))
+        );
+    }
+
+    #[test]
     fn scrubber_runs_over_system_and_every_message() {
         let request = CompletionRequest::new(vec![
             Message::user("key sk-123"),
             Message::assistant("ok sk-123"),
         ])
         .with_system("system sk-123");
-        let scrubber = Scrubber::new(|t| t.replace("sk-123", "[scrubbed]"));
+        let scrubber = Scrubber::with_extra(|t| t.replace("sk-123", "[scrubbed]"));
 
         let scrubbed = ScrubbedRequest::new(&request, &scrubber);
 

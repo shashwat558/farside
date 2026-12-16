@@ -40,7 +40,8 @@ pub struct OpenAiCompatibleProvider {
 
 impl OpenAiCompatibleProvider {
     /// A provider called `name` that posts to `{base_url}/chat/completions` with a bearer
-    /// token read from `secret_key` in `secrets`.
+    /// token read from `secret_key` in `secrets`. `base_url` is checked as in
+    /// [`Self::with_base_url`].
     pub fn new(
         name: &'static str,
         base_url: impl Into<String>,
@@ -50,7 +51,7 @@ impl OpenAiCompatibleProvider {
         Ok(Self {
             name,
             client: http::client(name)?,
-            base_url: base_url.into(),
+            base_url: http::validate_base_url(name, &base_url.into())?,
             secrets,
             secret_key: secret_key.into(),
             scrubber: Scrubber::default(),
@@ -68,13 +69,16 @@ impl OpenAiCompatibleProvider {
     }
 
     /// Points the provider at another server (a proxy, or a mock in tests).
-    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
-        self.base_url = base_url.into();
-        self
+    ///
+    /// The URL must be `https`, or `http` to a loopback host, since the API key and the
+    /// prompt are sent to it. Anything else is [`LlmError::InvalidBaseUrl`].
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Result<Self, LlmError> {
+        self.base_url = http::validate_base_url(self.name, &base_url.into())?;
+        Ok(self)
     }
 
-    /// Replaces the scrubber that runs over all outgoing text. Defaults to
-    /// [`prism_privacy::scrub`]; only tests should need to change it.
+    /// Adds an extra scrub step. [`prism_privacy::scrub`] always runs first and cannot be
+    /// turned off; this only lets tests check what reaches the wire.
     pub fn with_scrubber(mut self, scrubber: Scrubber) -> Self {
         self.scrubber = scrubber;
         self

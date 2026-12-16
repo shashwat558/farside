@@ -44,8 +44,8 @@ impl OllamaProvider {
         self
     }
 
-    /// Replaces the scrubber that runs over all outgoing text. Defaults to
-    /// [`prism_privacy::scrub`]; only tests should need to change it.
+    /// Adds an extra scrub step. [`prism_privacy::scrub`] always runs first and cannot be
+    /// turned off; this only lets tests check what reaches the wire.
     pub fn with_scrubber(mut self, scrubber: Scrubber) -> Self {
         self.scrubber = scrubber;
         self
@@ -147,6 +147,9 @@ impl Provider for OllamaProvider {
                     let line: Vec<u8> = buffer.drain(..=newline).collect();
                     let Some(line) = parse_line(&line)? else { continue };
                     if line.error.is_some() {
+                        // Unlike Anthropic and OpenRouter, Ollama's error line has no
+                        // machine-readable type or code, only free text (which may quote
+                        // the prompt). So we report the fixed kind "error" and drop the text.
                         Err(LlmError::Api { provider: NAME, kind: "error".to_owned() })?;
                     }
                     if let Some(text) = line.message.and_then(|m| m.content).filter(|t| !t.is_empty()) {
