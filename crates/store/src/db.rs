@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Once;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -41,7 +41,15 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         register_sqlite_vec();
-        let conn = Connection::open(path)?;
+        // A path that starts with `file:` must be a plain file name, never a URI with query
+        // parameters (e.g. `?mode=ro`). We open without SQLITE_OPEN_URI, but the bundled
+        // SQLite is compiled with SQLITE_USE_URI=1, which turns URI parsing on globally, so
+        // such a relative path is also prefixed with `./` (SQLite only parses names that
+        // begin with `file:`).
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(not_a_uri(path), flags)?;
         // WAL lets the UI read while the agent writes. In-memory databases ignore it.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Self::init(conn)
@@ -95,6 +103,16 @@ fn register_sqlite_vec() {
             tracing::error!(rc, "failed to register sqlite-vec");
         }
     });
+}
+
+/// Returns `path` unchanged unless SQLite would read it as a URI (it starts with `file:`),
+/// in which case it is prefixed with `./`. Absolute paths never start with `file:`.
+fn not_a_uri(path: &Path) -> std::borrow::Cow<'_, Path> {
+    if path.as_os_str().as_encoded_bytes().starts_with(b"file:") {
+        std::borrow::Cow::Owned(Path::new(".").join(path))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    }
 }
 
 /// Converts a timestamp to UTC unix nanoseconds for storage.
@@ -200,6 +218,72 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn fts_survives_vacuum() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (id, app, started_at) VALUES ('s1', 'notes', 0)",
+                [],
+            )
+            .unwrap();
+        for (id, text) in [("a", "alpha"), ("b", "bravo"), ("c", "charlie")] {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO snapshots (id, session_id, window_title, text, captured_at)
+                     VALUES (?1, 's1', 'w', ?2, 0)",
+                    [id, text],
+                )
+                .unwrap();
+        }
+        // Leave a gap in the rowids, which an implicit rowid could lose on VACUUM.
+        store
+            .conn
+            .execute("DELETE FROM snapshots WHERE id = 'a'", [])
+            .unwrap();
+
+        store.conn.execute_batch("VACUUM").unwrap();
+
+        let hit: String = store
+            .conn
+            .query_row(
+                "SELECT s.id FROM snapshots_fts f JOIN snapshots s ON s.rowid = f.rowid
+                 WHERE snapshots_fts MATCH 'charlie'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, "c");
+    }
+
+    #[test]
+    fn only_file_prefixed_paths_are_rewritten() {
+        assert_eq!(not_a_uri(Path::new("file:x.db")), Path::new("./file:x.db"));
+        assert_eq!(not_a_uri(Path::new("dir/x.db")), Path::new("dir/x.db"));
+    }
+
+    /// A relative path starting with `file:` must be a literal file name, not a URI.
+    /// Unix only: `:` is not allowed in Windows file names.
+    #[cfg(unix)]
+    #[test]
+    fn file_prefixed_path_is_not_a_uri() {
+        let name = format!("file:prism-store-test-{}.sqlite3", Uuid::new_v4());
+        let path = Path::new(&name);
+
+        let store = Store::open(path).unwrap();
+        drop(store);
+
+        let exists = path.exists();
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{name}{suffix}"));
+            // Clean up the URI-interpreted name too, in case the assertion below fails.
+            let _ = std::fs::remove_file(format!("{}{suffix}", &name["file:".len()..]));
+        }
+        assert!(exists, "the literal `file:` name was not created");
     }
 
     #[test]

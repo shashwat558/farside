@@ -33,7 +33,12 @@ go to the keychain instead of SQLite.
   new migration. Phase 0 only proves the extension loads and answers a KNN query.
 - **FTS5** comes from rusqlite's `bundled` feature (same SQLite on every OS).
   `snapshots_fts` is an external-content index over `snapshots.window_title` and
-  `snapshots.text`, kept in sync by triggers.
+  `snapshots.text`, kept in sync by triggers. It is keyed on an explicit
+  `snapshots.rowid INTEGER PRIMARY KEY` (the UUID is `id TEXT UNIQUE`) so VACUUM cannot
+  renumber rows under the index. Session text is searched via its snapshots (`session_id`).
+- **A path starting with `file:` is a plain file name, not a URI.** Files are opened without
+  `SQLITE_OPEN_URI`, but rusqlite's bundled SQLite is built with `SQLITE_USE_URI=1` (URIs on
+  globally), so `Store::open` also prefixes such relative paths with `./`.
 - **Timestamps are UTC unix nanoseconds (`INTEGER`)**, so `ORDER BY` is correct; RFC 3339
   strings with varying fraction digits do not sort lexically.
 - **Nested card data** (`options`, `sources`) is stored as JSON text; enums use their serde

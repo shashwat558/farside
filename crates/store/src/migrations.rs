@@ -67,8 +67,12 @@ pub const MIGRATIONS: &[&str] = &[
     );
 
     -- Short text captures of the focused field (hard rule 6).
+    -- `rowid` is declared explicitly as INTEGER PRIMARY KEY so it is stable: the FTS index
+    -- below is keyed on it, and VACUUM may renumber an implicit rowid (which a TEXT primary
+    -- key would leave us with) and desync the index.
     CREATE TABLE snapshots (
-        id            TEXT PRIMARY KEY NOT NULL,
+        rowid         INTEGER PRIMARY KEY,
+        id            TEXT UNIQUE NOT NULL,
         session_id    TEXT NOT NULL REFERENCES sessions (id),
         window_title  TEXT NOT NULL,
         text          TEXT NOT NULL,
@@ -77,7 +81,8 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX snapshots_session_id ON snapshots (session_id);
 
     -- Full-text index over snapshot text. External-content table: the text lives once, in
-    -- `snapshots`, and the triggers keep the index in sync.
+    -- `snapshots`, and the triggers keep the index in sync. Session text is searched through
+    -- its snapshots (join on `snapshots.session_id`).
     CREATE VIRTUAL TABLE snapshots_fts USING fts5 (
         window_title,
         text,
