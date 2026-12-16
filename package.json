@@ -1,0 +1,10 @@
+{
+  "name": "prism",
+  "private": true,
+  "packageManager": "pnpm@10.22.0",
+  "scripts": {
+    "lint": "pnpm -r --if-present run lint",
+    "test": "pnpm -r --if-present run test",
+    "tauri": "pnpm -r --if-present run tauri"
+  }
+}

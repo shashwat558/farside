@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Shared dependency versions. Crates opt in with `name.workspace = true`.
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["full"] }
+
+# The shared deps above are declared ahead of use: later tickets pull them into crates.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"

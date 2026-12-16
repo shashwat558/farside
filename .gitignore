@@ -6,3 +6,10 @@ dist/
 *.db
 *.sqlite
 .DS_Store
+*.db-journal
+*.db-wal
+*.db-shm
+.pnpm-store/
+*.log
+.vscode/
+.idea/
