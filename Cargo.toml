@@ -16,6 +16,10 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 time = { version = "0.3", features = ["serde", "serde-well-known"] }
 serde_json = "1"
+# OS keychain access. One backend per OS: macOS Keychain (apple-native), Windows Credential
+# Manager (windows-native), Linux Secret Service over D-Bus (sync-secret-service, needs
+# libdbus-1). crypto-rust encrypts the Secret Service session without pulling in OpenSSL.
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 # The shared deps above are declared ahead of use: later tickets pull them into crates.
 [workspace.lints.cargo]
