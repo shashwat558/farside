@@ -1,0 +1,31 @@
+[package]
+name = "prism-desktop"
+description = "Prism desktop app (Tauri 2 shell)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+# The `_lib` suffix avoids a name clash with the binary on Windows (see the Tauri 2 template).
+name = "prism_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-os = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-store = "2"
+tauri-plugin-updater = "2"
+# Needed by `tauri::generate_context!` because `tauri.conf.json` has plugin config.
+serde_json = "1"
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,55 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import { IpcError, ipc } from "./lib/ipc";
+
+vi.mock("./lib/ipc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/ipc")>();
+  return { ...actual, ipc: { appVersion: vi.fn() } };
+});
+const appVersion = vi.mocked(ipc.appVersion);
+
+afterEach(() => {
+  cleanup();
+  appVersion.mockReset();
+});
+
+describe("App", () => {
+  it("shows the main page with the app version", async () => {
+    appVersion.mockResolvedValueOnce("0.1.0");
+
+    render(<App windowLabel="main" />);
+
+    expect(screen.getByRole("heading", { name: "Prism" })).toBeTruthy();
+    expect(await screen.findByText("v0.1.0")).toBeTruthy();
+  });
+
+  it("shows an error when the version command fails", async () => {
+    appVersion.mockRejectedValueOnce(new IpcError("app_version", "no backend"));
+
+    render(<App windowLabel="main" />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("no backend");
+  });
+
+  it.each([
+    ["command-bar", "Command bar"],
+    ["notch", "Notch"],
+    ["overlay", "Overlay"],
+    ["settings", "Settings"],
+    ["onboarding", "Welcome to Prism"],
+  ])("shows the placeholder for the %s window", (label, title) => {
+    render(<App windowLabel={label} />);
+
+    expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(appVersion).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the main page for an unknown window label", () => {
+    appVersion.mockResolvedValueOnce("0.1.0");
+
+    render(<App windowLabel="not-a-window" />);
+
+    expect(screen.getByRole("heading", { name: "Prism" })).toBeTruthy();
+  });
+});

@@ -3,8 +3,8 @@
   "private": true,
   "packageManager": "pnpm@10.22.0",
   "scripts": {
-    "lint": "pnpm -r --if-present run lint",
-    "test": "pnpm -r --if-present run test",
-    "tauri": "pnpm -r --if-present run tauri"
+    "lint": "pnpm --filter @prism/desktop run lint",
+    "test": "pnpm --filter @prism/desktop run test",
+    "tauri": "pnpm --filter @prism/desktop run tauri"
   }
 }
