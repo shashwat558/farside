@@ -5,6 +5,24 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+prism-core = { path = "../core" }
+prism-privacy = { path = "../privacy" }
+prism-store = { path = "../store" }
+async-stream = "0.3"
+eventsource-stream = "0.2"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+# TLS through rustls with its default aws-lc-rs crypto provider (post-quantum key exchange).
+# No OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2", "charset", "system-proxy"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+tracing.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6"
 
 [lints]
 workspace = true
