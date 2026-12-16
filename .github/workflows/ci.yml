@@ -69,7 +69,7 @@ jobs:
 
       # pnpm version comes from "packageManager" in the root package.json.
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       # Node 22, with the pnpm store cached (keyed by pnpm-lock.yaml).
       - name: Install Node 22
