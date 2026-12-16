@@ -13,6 +13,9 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 tracing = "0.1"
 tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["serde", "serde-well-known"] }
+serde_json = "1"
 
 # The shared deps above are declared ahead of use: later tickets pull them into crates.
 [workspace.lints.cargo]
