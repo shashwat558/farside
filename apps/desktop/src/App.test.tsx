@@ -7,7 +7,12 @@ vi.mock("./lib/ipc", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/ipc")>();
   return {
     ...actual,
-    ipc: { appVersion: vi.fn(), getSettings: vi.fn(), hasApiKey: vi.fn() },
+    ipc: {
+      appVersion: vi.fn(),
+      getSettings: vi.fn(),
+      hasApiKey: vi.fn(),
+      onWindowHidden: vi.fn(() => Promise.resolve(() => {})),
+    },
   };
 });
 const appVersion = vi.mocked(ipc.appVersion);

@@ -3,6 +3,8 @@
  * and never `invoke` directly, so every command name, argument and result type lives here.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { type UnlistenFn, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** LLM backends, as named by `prism_llm::ProviderKind`. */
 export type ProviderKind = "anthropic" | "openrouter" | "ollama";
@@ -60,6 +62,17 @@ export interface Commands {
 }
 
 export type CommandName = keyof Commands;
+
+/** Sent to every window after settings are saved, with the saved theme. Matches `commands::THEME_CHANGED_EVENT`. */
+export const THEME_CHANGED_EVENT = "theme-changed";
+/** Sent to a window after it was hidden instead of closed. Matches `windows::WINDOW_HIDDEN_EVENT`. */
+export const WINDOW_HIDDEN_EVENT = "window-hidden";
+
+const THEMES: readonly Theme[] = ["light", "dark", "system"];
+
+function isTheme(value: unknown): value is Theme {
+  return THEMES.some((theme) => theme === value);
+}
 
 /** Thrown when a Tauri command rejects. Carries the command name so callers can tell them apart. */
 export class IpcError extends Error {
@@ -130,4 +143,13 @@ export const ipc = {
     };
     return call("test_connection", { choice, onEvent });
   },
+  /** Call `handler` with the new theme whenever settings are saved in any window. */
+  onThemeChanged: (handler: (theme: Theme) => void): Promise<UnlistenFn> =>
+    listen<unknown>(THEME_CHANGED_EVENT, (event) => {
+      // Ignore anything that is not a known theme rather than trusting the payload shape.
+      if (isTheme(event.payload)) handler(event.payload);
+    }),
+  /** Call `handler` when this window is hidden by its close button (the Rust side hides it). */
+  onWindowHidden: (handler: () => void): Promise<UnlistenFn> =>
+    getCurrentWindow().listen(WINDOW_HIDDEN_EVENT, () => handler()),
 };

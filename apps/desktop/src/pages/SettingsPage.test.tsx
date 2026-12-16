@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError, type Settings, ipc } from "../lib/ipc";
 import { SettingsPage } from "./SettingsPage";
@@ -13,6 +13,7 @@ vi.mock("../lib/ipc", async (importOriginal) => {
       saveApiKey: vi.fn(),
       hasApiKey: vi.fn(),
       testConnection: vi.fn(),
+      onWindowHidden: vi.fn(),
     },
   };
 });
@@ -33,7 +34,12 @@ beforeEach(() => {
   mocked.hasApiKey.mockImplementation((name) => Promise.resolve(name === "anthropic_api_key"));
   mocked.saveSettings.mockResolvedValue(null);
   mocked.saveApiKey.mockResolvedValue(null);
+  mocked.onWindowHidden.mockResolvedValue(() => {});
 });
+
+function isDark(): boolean {
+  return document.documentElement.classList.contains("dark");
+}
 
 afterEach(() => {
   cleanup();
@@ -118,6 +124,49 @@ describe("SettingsPage", () => {
       theme: "dark",
     });
     expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("reverts an unsaved theme preview when the page unmounts", async () => {
+    const { unmount } = render(<SettingsPage />);
+    await tier("Fast tier");
+
+    fireEvent.click(screen.getByLabelText("Dark"));
+    expect(isDark()).toBe(true);
+
+    unmount();
+    // Saved theme is "system", and jsdom has no matchMedia, so that renders light.
+    expect(isDark()).toBe(false);
+  });
+
+  it("reverts an unsaved theme preview when the window is hidden", async () => {
+    let onHidden: (() => void) | undefined;
+    mocked.onWindowHidden.mockImplementation((handler) => {
+      onHidden = handler;
+      return Promise.resolve(() => {});
+    });
+    render(<SettingsPage />);
+    await tier("Fast tier");
+    await waitFor(() => expect(onHidden).toBeDefined());
+
+    fireEvent.click(screen.getByLabelText("Dark"));
+    expect(isDark()).toBe(true);
+
+    act(() => onHidden?.());
+    expect(isDark()).toBe(false);
+    // Reopening the window shows the saved choice, not the abandoned preview.
+    expect(screen.getByLabelText("System")).toHaveProperty("checked", true);
+  });
+
+  it("keeps a saved theme when the page unmounts", async () => {
+    const { unmount } = render(<SettingsPage />);
+    await tier("Fast tier");
+
+    fireEvent.click(screen.getByLabelText("Dark"));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByText("Settings saved.");
+
+    unmount();
+    expect(isDark()).toBe(true);
   });
 
   it("does not save when a model id is blank", async () => {

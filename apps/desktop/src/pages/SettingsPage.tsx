@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
   type ApiKeyName,
   IpcError,
@@ -92,6 +92,34 @@ function SettingsForm({ initial }: { initial: Settings }) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The last saved theme. An unsaved preview is reverted to it when the page goes away.
+  const savedTheme = useRef<Theme>(initial.theme);
+
+  useEffect(() => {
+    // Closing the window only hides it (see `windows::close_action`), so the page stays
+    // mounted. Drop the preview then, and on unmount, so the window shows the saved theme
+    // (and the form the saved choice) when it is opened again.
+    const revert = () => {
+      applyTheme(savedTheme.current);
+      setSettings((s) => (s.theme === savedTheme.current ? s : { ...s, theme: savedTheme.current }));
+    };
+    let unlisten: (() => void) | undefined;
+    let mounted = true;
+    ipc
+      .onWindowHidden(revert)
+      .then((stop) => {
+        if (mounted) unlisten = stop;
+        else stop();
+      })
+      .catch(() => {
+        // Without the listener the preview is still reverted on unmount.
+      });
+    return () => {
+      mounted = false;
+      unlisten?.();
+      applyTheme(savedTheme.current);
+    };
+  }, []);
 
   const setTier = (tier: TierName, choice: ModelChoice) => {
     setSettings((s) => ({ ...s, llm: { ...s.llm, [tier]: choice } }));
@@ -123,6 +151,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
     setSaving(true);
     try {
       await ipc.saveSettings(trimmed);
+      savedTheme.current = trimmed.theme;
       setSettings(trimmed);
       setStatus("Settings saved.");
     } catch (e: unknown) {
