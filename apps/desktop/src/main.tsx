@@ -2,7 +2,18 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { ipc } from "./lib/ipc";
+import { applyTheme } from "./lib/theme";
 import "./index.css";
+
+// Follow the OS theme until the saved Appearance setting has loaded.
+applyTheme("system");
+ipc
+  .getSettings()
+  .then((settings) => applyTheme(settings.theme))
+  .catch(() => {
+    // Keep the system theme; the settings window shows load errors.
+  });
 
 const root = document.getElementById("root");
 if (!root) {

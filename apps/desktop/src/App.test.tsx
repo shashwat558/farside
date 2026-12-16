@@ -5,9 +5,14 @@ import { IpcError, ipc } from "./lib/ipc";
 
 vi.mock("./lib/ipc", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/ipc")>();
-  return { ...actual, ipc: { appVersion: vi.fn() } };
+  return {
+    ...actual,
+    ipc: { appVersion: vi.fn(), getSettings: vi.fn(), hasApiKey: vi.fn() },
+  };
 });
 const appVersion = vi.mocked(ipc.appVersion);
+const getSettings = vi.mocked(ipc.getSettings);
+const hasApiKey = vi.mocked(ipc.hasApiKey);
 
 afterEach(() => {
   cleanup();
@@ -36,12 +41,28 @@ describe("App", () => {
     ["command-bar", "Command bar"],
     ["notch", "Notch"],
     ["overlay", "Overlay"],
-    ["settings", "Settings"],
     ["onboarding", "Welcome to Prism"],
   ])("shows the placeholder for the %s window", (label, title) => {
     render(<App windowLabel={label} />);
 
     expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(appVersion).not.toHaveBeenCalled();
+  });
+
+  it("shows the settings page in the settings window", async () => {
+    getSettings.mockResolvedValueOnce({
+      llm: {
+        fast: { provider: "anthropic", model: "claude-haiku-5-5" },
+        smart: { provider: "anthropic", model: "claude-sonnet-5-5" },
+      },
+      theme: "system",
+    });
+    hasApiKey.mockResolvedValue(false);
+
+    render(<App windowLabel="settings" />);
+
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "LLM" })).toBeTruthy();
     expect(appVersion).not.toHaveBeenCalled();
   });
 

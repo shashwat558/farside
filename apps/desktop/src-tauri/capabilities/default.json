@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions shared by every Prism window. Plugins get frontend permissions only when a ticket needs them.",
   "windows": ["main", "command-bar", "notch", "overlay", "settings", "onboarding"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-app-version", "allow-get-settings"]
 }

@@ -4,10 +4,16 @@
 //! Privacy: nothing here talks to the network on startup. The updater plugin is
 //! registered but never asked to check (see `docs/PLAN.md`, P11-3).
 
+mod commands;
+mod settings;
 mod state;
 mod tray;
 mod windows;
 
+use std::sync::Arc;
+
+use commands::Secrets;
+use prism_store::secrets::KeyringSecretStore;
 use state::AppState;
 
 /// Return the app version from the package metadata. The example typed IPC command.
@@ -18,6 +24,7 @@ fn app_version(app: tauri::AppHandle) -> String {
 
 /// Build and run the app. Called from `main`.
 pub fn run() {
+    init_tracing();
     tauri::Builder::default()
         // Must be registered first so a second launch exits before anything else starts.
         // The callback runs in the first instance and brings its main window forward.
@@ -38,11 +45,28 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
         .manage(AppState::default())
+        .manage(Secrets(Arc::new(KeyringSecretStore::new())))
         .setup(|app| {
             tray::create(app.handle())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_version])
+        .invoke_handler(tauri::generate_handler![
+            app_version,
+            commands::get_settings,
+            commands::save_settings,
+            commands::save_api_key,
+            commands::has_api_key,
+            commands::test_connection,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running the Tauri application");
+}
+
+/// Prints `tracing` logs to stderr. The level comes from `RUST_LOG` (default `info`).
+/// Log lines carry ids, counts and timings only (hard rule 4).
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // `try_init` fails only if a subscriber is already set, which is fine to ignore.
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }

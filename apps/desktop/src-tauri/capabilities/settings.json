@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "Settings window only: save non-secret settings, save API keys to the keychain (write only), check whether a key is stored, and run a connection test.",
+  "windows": ["settings"],
+  "permissions": [
+    "allow-save-settings",
+    "allow-save-api-key",
+    "allow-has-api-key",
+    "allow-test-connection"
+  ]
+}
