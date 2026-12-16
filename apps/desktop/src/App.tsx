@@ -1,13 +1,13 @@
 import { type WindowLabel, toWindowLabel } from "./lib/windows";
 import { MainPage } from "./pages/MainPage";
 import { Placeholder } from "./pages/Placeholder";
+import { SettingsPage } from "./pages/SettingsPage";
 
-const PLACEHOLDERS: Record<Exclude<WindowLabel, "main">, { title: string; description: string }> =
+const PLACEHOLDERS: Record<Exclude<WindowLabel, "main" | "settings">, { title: string; description: string }> =
   {
     "command-bar": { title: "Command bar", description: "Ask anything. Coming in Phase 4." },
     notch: { title: "Notch", description: "Glanceable cards. Coming in Phase 8." },
     overlay: { title: "Overlay", description: "Tab autocomplete suggestions. Coming in Phase 5." },
-    settings: { title: "Settings", description: "Providers, models and theme. Coming soon." },
     onboarding: { title: "Welcome to Prism", description: "Permission setup. Coming in Phase 3." },
   };
 
@@ -21,6 +21,9 @@ export default function App({ windowLabel }: AppProps) {
   const label = toWindowLabel(windowLabel) ?? "main";
   if (label === "main") {
     return <MainPage />;
+  }
+  if (label === "settings") {
+    return <SettingsPage />;
   }
   return <Placeholder {...PLACEHOLDERS[label]} />;
 }

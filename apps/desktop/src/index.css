@@ -1,1 +1,5 @@
 @import "tailwindcss";
+
+/* Dark mode follows a `dark` class on <html> (set by `lib/theme.ts`), so the Appearance
+   setting can override the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
